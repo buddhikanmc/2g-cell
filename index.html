@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2G VMSC Cell Assistant</title>
+<meta name="theme-color" content="#0056a2">
+<meta name="description" content="2G VMSC Cell Assistant — prepare 2G VMSC LAIGCI commands from verified cell data.">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="icon" type="image/x-icon" href="assets/favicon.ico">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+<script src="js/security.js"></script>
+</head>
+<body>
+<div class="topbar"><div><span><b>SLT-MOBITEL</b> · Network Operations Tool</span><span>2G · VMSC · LAIGCI</span></div></div>
+<header class="site">
+  <div class="head-in">
+    <img class="logo" src="assets/slt-mobitel-logo.png" alt="SLT-MOBITEL – The Connection" width="165" height="64"><span class="sep" aria-hidden="true"></span>
+    <div><h1>2G VMSC Cell Assistant</h1>
+    <p>Extract cell data from an email, review it, then prepare commands. This page only prepares text; it never connects to a VMSC.</p></div>
+  </div>
+</header>
+<div class="hero"><div><i></i><span>Extract → Verify → Generate VMSC08 / VMSC09 / VMSC10 commands</span></div></div>
+<main>
+<nav class="quick-nav" aria-label="Page sections"><a href="#section1">1 · Data Extraction</a><a href="#section2">2 · Command Making</a></nav>
+<div class="layout">
+
+  <!-- ===================== SECTION 1 ===================== -->
+  <section class="panel" id="section1">
+    <div class="panel-head"><h2>Section 1 · Data Extraction</h2><span class="badge" id="countBadge">0 / 20 cells</span></div>
+    <p class="help">Paste multiple complete email bodies together (up to 20 cell records combined). Recognised labels: CELL NAME / Cell_Name, BSC, CELL ID, LAC, and CELL BROADCAST CGI (used only as a cross-check). Other fields are ignored. Missing values are never guessed.</p>
+    <textarea id="emailBody" spellcheck="false" placeholder="Paste multiple email bodies here. Separate body-only emails with a line such as ----- EMAIL 2 ----- …"></textarea>
+    <div class="actions">
+      <button class="primary" id="extractBtn">Extract cell data</button>
+      <button class="secondary" id="clearBtn">Clear</button>
+      <button class="secondary" id="sampleBtn">Load sample email</button>
+    </div>
+    <div class="status" id="status" aria-live="polite">No data extracted yet.</div>
+
+    <h3>Extracted cells — review and correct</h3>
+    <p class="help">Every value can be edited. Compare each row with the source email; “Line” jumps to the source line in the pasted text.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>LAC (decimal)</th><th>Cell ID (decimal)</th><th>Cell Name (7 characters)</th><th>BSC No (2 digits)</th><th>Checks</th><th>Source</th><th>Reviewed</th><th></th></tr></thead>
+        <tbody id="results"><tr><td colspan="9" class="empty">Paste one or more emails and select “Extract cell data”.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="actions">
+      <button class="secondary" id="addRowBtn">Add row manually</button>
+    </div>
+
+    <div class="confirm">
+      <label><input type="checkbox" id="sourceChecked"> <span>I compared every row above with the original email.</span></label>
+      <div class="actions">
+        <button class="green" id="confirmBtn" disabled>Confirm verified records</button>
+        <span class="badge" id="confirmBadge">Not confirmed</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="secondary" id="copyBtn" disabled title="Available after records are confirmed">Copy table</button>
+      <button class="secondary" id="csvBtn" disabled title="Available after records are confirmed">Download CSV</button>
+      <span class="help" style="margin:0">Available after verification and confirmation.</span>
+    </div>
+    <div class="note"><b>Review required:</b> Email formats vary. Always validate the extracted values and any generated commands against approved operational procedures before use.</div>
+  </section>
+
+  <!-- ===================== SECTION 2 ===================== -->
+  <section class="panel" id="section2">
+    <div class="panel-head"><h2>Section 2 · Command Making</h2><span class="badge warn" id="cmdBadge">Not ready</span></div>
+    <div id="cmdBody"></div>
+    <p class="help">Each confirmed cell produces one command for each node. Each node has an independent command set and Copy All button (up to 20 commands per node, 60 total). Commands appear here after you review and confirm the records in Section 1.</p>
+  </section>
+
+</div>
+</main>
+<footer class="site"><b>2G VMSC Cell Assistant</b> · Runs locally in your browser · Pasted email text is not uploaded anywhere</footer>
+
+<script src="js/parser.js"></script>
+<script src="js/templates.js"></script>
+<script src="js/snow.js"></script>
+<script>
+(function(){
+"use strict";
+const P = window.CellParser;
+if(!P){document.getElementById("status").textContent="Error: parser failed to load.";return;}
+const $ = id => document.getElementById(id);
+const MAX = P.MAX_RECORDS;
+let records = [];
+let confirmed = false;
+
+const SAMPLE = [
+"Dear Team,","",
+"Please create the following 2G cells.","",
+"SITE ID","","GMW001","",
+"SITE NAME","","Sample Site A","",
+"| **CELL NAME** |","| --- |","| GMWDR2P |","",
+"FREQ BAND","","900","",
+"BSC","","BSC38","",
+"CELL ID","","54,216","",
+"LAC","","63825","",
+"CELL BROADCAST CGI","","413-02-63825-54216","",
+"BCCH","","30","",
+"Cell_Name","","LML016P","",
+"BSC","","BSC29","",
+"CELL ID","","53,706","",
+"LAC","","62,930","",
+"CELL BROADCAST CGI","","413-02-62930-53706",""
+].join("\n");
+
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function setStatus(msg, isErr){const s=$("status");s.textContent=msg;s.className="status"+(isErr?" err":"");}
+
+function resetConfirmation(){
+  confirmed=false;
+  $("sourceChecked").checked=false;
+}
+
+function renderRows(){
+  $("countBadge").textContent=`${records.length} / ${MAX} cells`;
+  const body=$("results");
+  if(!records.length){
+    body.innerHTML='<tr><td colspan="9" class="empty">No records to review.</td></tr>';
+  } else {
+    body.innerHTML=records.map((r,i)=>`<tr data-i="${i}">
+      <td>${i+1}</td>
+      <td><input type="text" data-f="lac" inputmode="numeric" value="${esc(r.lac)}" aria-label="LAC row ${i+1}"></td>
+      <td><input type="text" data-f="ci" inputmode="numeric" value="${esc(r.ci)}" aria-label="Cell ID row ${i+1}"></td>
+      <td><input type="text" data-f="cell" value="${esc(r.cell)}" aria-label="Cell Name row ${i+1}"></td>
+      <td><input type="text" data-f="bsc" inputmode="numeric" value="${esc(r.bsc)}" aria-label="BSC No row ${i+1}"></td>
+      <td class="chk"></td>
+      <td>${r.line?`<button class="link" data-src="${r.line}">Email ${r.emailNo||1} · Line ${r.line}</button>`:'<span style="color:#718196">Manual</span>'}</td>
+      <td><input type="checkbox" data-rev aria-label="Reviewed row ${i+1}"></td>
+      <td><button class="del" data-del title="Remove row" aria-label="Remove row ${i+1}">✕</button></td>
+    </tr>`).join("");
+  }
+  refresh();
+}
+
+// Re-validate without rebuilding rows (keeps cursor focus while typing).
+function refresh(){
+  const rows=$("results").querySelectorAll("tr[data-i]");
+  let allOk=records.length>0 && records.length<=MAX;
+  rows.forEach(tr=>{
+    const i=+tr.dataset.i, r=records[i];
+    const issues=P.validateRecord(r,records);
+    const errs=issues.filter(x=>x.level==="error"), revs=issues.filter(x=>x.level==="review");
+    tr.querySelectorAll("input[data-f]").forEach(inp=>{
+      const f=inp.dataset.f, v=String(r[f]||"").trim();
+      let bad=false;
+      if(f==="lac"||f==="ci") bad=!/^\d+$/.test(v);
+      if(f==="cell") bad=v.length!==7;
+      if(f==="bsc") bad=!/^\d{2}$/.test(v);
+      inp.classList.toggle("bad",bad);
+    });
+    const revBox=tr.querySelector("input[data-rev]");
+    revBox.disabled=!(revs.length&&!errs.length);
+    if(!revs.length||errs.length){ r.reviewed=false; }
+    revBox.checked=!!r.reviewed;
+    let html="";
+    errs.forEach(x=>html+=`<div class="e">✕ ${esc(x.msg)}</div>`);
+    revs.forEach(x=>html+=`<div class="r">⚠ ${esc(x.msg)}</div>`);
+    (r.infoNotes||[]).forEach(x=>html+=`<div class="info">✓ ${esc(x)}</div>`);
+    if(!errs.length&&!revs.length&&!((r.infoNotes||[]).length)) html='<span class="ok">✓ OK</span>';
+    else if(!errs.length&&!revs.length) html='<span class="ok">✓ OK</span>'+html;
+    tr.querySelector(".chk").innerHTML=html;
+    if(errs.length||(revs.length&&!r.reviewed)) allOk=false;
+  });
+  const checked=$("sourceChecked").checked;
+  $("confirmBtn").disabled=!(allOk&&checked);
+  const cb=$("confirmBadge");
+  cb.textContent=confirmed?"Confirmed":"Not confirmed";
+  cb.className="badge"+(confirmed?" good":"");
+  $("copyBtn").disabled=!confirmed;
+  $("csvBtn").disabled=!confirmed;
+  renderCommands();
+}
+
+function renderCommands(){
+  const T=window.COMMAND_TEMPLATES;
+  const badge=$("cmdBadge");
+  let html="";
+  if(!confirmed){
+    badge.textContent="Waiting for confirmation";
+    badge.className="badge warn";
+    html='<div class="placeholder">Waiting for verified records. Complete the review in Section 1 and select “Confirm verified records”.</div>';
+  } else if(!T || !T.approved || typeof T.buildCommand!=="function"){
+    badge.textContent="Not ready";
+    badge.className="badge warn";
+    html='<div class="placeholder">Approved command template is not available.</div>';
+  } else {
+    let total=0, failures=0;
+    html+=`<p class="help"><b>${records.length}</b> confirmed cell record(s). Generated command count is shown separately for each node.</p>`;
+    // Display the exact confirmed values used by command generation, including decimal/hex conversions.
+    html+='<h3 class="approved-title">Confirmed cell values used for command generation</h3>';
+    html+='<div class="table-wrap"><table class="approved-table"><thead>'+
+      '<tr><th colspan="2">LAC</th><th colspan="2">Cell ID</th><th rowspan="2">Cell Name</th><th rowspan="2">BSC No<br>(Dec)</th><th rowspan="2">BSC PC<br>(Hex)</th></tr>'+
+      '<tr><th>Dec</th><th>Hex</th><th>Dec</th><th>Hex</th></tr>'+
+      '</thead><tbody>';
+    records.forEach(r=>{
+      let derived={};
+      try { derived=T.getCellValues(r); } catch (_) { derived={}; }
+      const lacHex=derived.lacHex||"—", ciHex=derived.ciHex||"—", bscPc=derived.bscPc||"—";
+      html+=`<tr><td>${esc(r.lac)}</td><td class="hex">${esc(lacHex)}</td><td>${esc(r.ci)}</td><td class="hex">${esc(ciHex)}</td><td class="name">${esc(r.cell)}</td><td>${esc(r.bsc)}</td><td class="pc">${esc(bscPc)}</td></tr>`;
+    });
+    html+='</tbody></table></div>';
+    html+='<div class="note"><b>Important:</b> These commands are generated from the supplied Excel example and BSC mapping. Review the GCI, BSC PC and node/VLR values against your approved operational procedure before using them. This tool does not execute commands.</div>';
+    T.nodes.forEach(node=>{
+      const results=records.map((r,i)=>({row:i+1,...T.buildCommand(r,node)}));
+      const valid=results.filter(x=>x.command);
+      total+=valid.length; failures+=results.length-valid.length;
+      const text=valid.map(x=>x.command).join("\n");
+      html+=`<div class="node-card">
+        <div class="node-head"><h3 style="margin:0">${esc(node.name)}</h3><span class="badge ${valid.length===records.length?'good':'warn'}">${valid.length} / ${records.length} commands</span></div>
+        <div class="actions">
+          <button class="primary" data-copy-node="${esc(node.name)}" ${valid.length?'':'disabled'}>Copy All ${esc(node.name)} Commands</button>
+          <button class="secondary" data-download-node="${esc(node.name)}" ${valid.length?'':'disabled'}>Download .txt</button>
+        </div>
+        ${results.filter(x=>x.error).map(x=>`<div class="cmd-error">Row ${x.row} (${esc(records[x.row-1].cell)}): ${esc(x.error)}</div>`).join("")}
+        <textarea readonly spellcheck="false" aria-label="${esc(node.name)} commands" data-node-output="${esc(node.name)}">${esc(text)}</textarea>
+      </div>`;
+    });
+    badge.textContent=`${total} / ${records.length*3} commands`;
+    badge.className="badge"+(failures?" warn":" good");
+    if(failures) html+=`<div class="status err">${failures} command(s) were not generated because a value is invalid or the BSC is missing from the supplied mapping.</div>`;
+  }
+  $("cmdBody").innerHTML=html;
+}
+
+function extract(){
+  const raw=$("emailBody").value;
+  resetConfirmation();
+  if(!raw.trim()){records=[];renderRows();setStatus("Paste the email body first.",true);return;}
+  const res=P.parseEmail(raw);
+  records=res.records;
+  renderRows();
+  if(!records.length) setStatus("No cell records recognised. Check that the labels (CELL NAME / Cell_Name, BSC, CELL ID, LAC) and their values are in the pasted text, or add rows manually.",true);
+  else if(res.tooMany) setStatus(`Detected ${res.count} cell records across ${res.emailCount} email section(s) (layout: ${res.method}). The maximum is ${MAX} per batch. All rows are shown so you can remove duplicate entries or split the data; confirmation is disabled until ${MAX} or fewer records remain.`,true);
+  else setStatus(`Detected ${records.length} cell record(s) across ${res.emailCount} email section(s) (layout: ${res.method}). Review every row against the original emails.`);
+}
+
+function focusLine(n){
+  const ta=$("emailBody"), lines=ta.value.split(/\r?\n/);
+  if(n<1||n>lines.length) return;
+  let start=0; for(let i=0;i<n-1;i++) start+=lines[i].length+1;
+  ta.focus(); ta.setSelectionRange(start,start+lines[n-1].length);
+  ta.scrollTop=Math.max(0,(n-4)*19.5);
+}
+
+function tableRows(){return [["LAC","Cell ID","Cell Name","BSC No"],...records.map(r=>[r.lac,r.ci,r.cell,r.bsc])];}
+
+// Plain-text TSV export: real tab characters, never Markdown pipes or HTML.
+// Keep each record on one line even if a field contains pasted whitespace.
+function tableTSV(){
+  return tableRows()
+    .map(row => row.map(value => String(value == null ? "" : value)
+      .replace(/[\t\r\n]+/g, " ").trim()).join("\t"))
+    .join("\r\n");
+}
+
+$("extractBtn").addEventListener("click",extract);
+$("clearBtn").addEventListener("click",()=>{$("emailBody").value="";records=[];resetConfirmation();renderRows();setStatus("Cleared.");});
+$("sampleBtn").addEventListener("click",()=>{$("emailBody").value=SAMPLE;setStatus("Sample loaded. Select “Extract cell data”.");});
+$("addRowBtn").addEventListener("click",()=>{
+  if(records.length>=MAX){setStatus(`A batch can hold at most ${MAX} cells.`,true);return;}
+  const r={cell:"",lac:"",ci:"",bsc:"",cgi:"",line:0,notes:[],reviewed:false};
+  records.push(r);resetConfirmation();renderRows();
+});
+$("sourceChecked").addEventListener("change",()=>{confirmed=false;refresh();});
+$("confirmBtn").addEventListener("click",()=>{confirmed=true;refresh();setStatus(`${records.length} record(s) confirmed and passed to Section 2.`);});
+
+$("results").addEventListener("input",e=>{
+  const t=e.target, tr=t.closest("tr[data-i]"); if(!tr) return;
+  const r=records[+tr.dataset.i];
+  if(t.dataset.f){
+    r[t.dataset.f]=t.value; r.reviewed=false; confirmed=false; $("sourceChecked").checked=false;
+    refresh();
+  }
+});
+$("results").addEventListener("change",e=>{
+  const t=e.target, tr=t.closest("tr[data-i]"); if(!tr||!("rev" in t.dataset)) return;
+  records[+tr.dataset.i].reviewed=t.checked; confirmed=false; refresh();
+});
+$("results").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  const tr=b.closest("tr[data-i]"); if(!tr) return;
+  if(b.dataset.src) focusLine(+b.dataset.src);
+  if("del" in b.dataset){
+    records.splice(+tr.dataset.i,1);resetConfirmation();renderRows();
+    if(records.length>MAX) setStatus(`${records.length} records remain. The maximum is ${MAX}; remove duplicate rows or split the data before confirming.`,true);
+    else setStatus(`${records.length} record(s) remain. Review the rows, then tick the source-confirmation checkbox when ready.`);
+  }
+});
+
+$("copyBtn").addEventListener("click",async()=>{
+  // Copy text/plain TSV only: no Markdown pipes or HTML table formatting.
+  const text=tableTSV();
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(text);
+    } else {
+      const temp=document.createElement("textarea");
+      temp.value=text;
+      temp.setAttribute("readonly","");
+      temp.setAttribute("aria-hidden","true");
+      temp.style.position="fixed";
+      temp.style.left="-9999px";
+      temp.style.top="0";
+      document.body.appendChild(temp);
+      temp.focus();
+      temp.select();
+      temp.setSelectionRange(0,temp.value.length);
+      const copied=document.execCommand("copy");
+      temp.remove();
+      if(!copied) throw new Error("Copy command was not available");
+    }
+    setStatus("Copied as tab-separated text (TSV). Paste into Excel to place each field in a separate column.");
+  }catch(e){
+    setStatus("Clipboard access unavailable. Please use Download CSV or try copying again from a secure browser page.",true);
+  }
+});
+$("csvBtn").addEventListener("click",()=>{
+  const csv=tableRows().map(row=>row.map(v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
+  const blob=new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");a.href=url;a.download="extracted_2g_cells.csv";
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+
+$("cmdBody").addEventListener("click",async e=>{
+  const copy=e.target.closest("button[data-copy-node]");
+  const download=e.target.closest("button[data-download-node]");
+  if(!copy&&!download) return;
+  const node=(copy||download).dataset.copyNode || (copy||download).dataset.downloadNode;
+  const area=$("cmdBody").querySelector(`[data-node-output="${node}"]`);
+  if(!area || !area.value.trim()) return;
+  if(download){
+    const blob=new Blob([area.value+"\n"],{type:"text/plain;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");a.href=url;a.download=`${node}_LAIGCI_commands.txt`;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    setStatus(`Downloaded ${node} command set.`);
+    return;
+  }
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText) await navigator.clipboard.writeText(area.value);
+    else {
+      area.focus();area.select();
+      const ok=document.execCommand("copy");
+      area.setSelectionRange(0,0);
+      if(!ok) throw new Error("Clipboard unavailable");
+    }
+    setStatus(`Copied ${area.value.split(/\r?\n/).filter(Boolean).length} ${node} command(s).`);
+  }catch(err){setStatus("Clipboard access unavailable. Select the command text and copy it manually.",true);}
+});
+
+renderRows();
+})();
+</script>
+</body>
+</html>
