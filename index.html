@@ -34,7 +34,7 @@
   <!-- ===================== SECTION 1 ===================== -->
   <section class="panel" id="section1">
     <div class="panel-head"><h2>Section 1 · Data Extraction</h2><span class="badge" id="countBadge">0 / 20 cells</span></div>
-    <p class="help">Paste multiple complete email bodies together (up to 20 cell records combined). Recognised labels: CELL NAME / Cell_Name, BSC, CELL ID, LAC, and CELL BROADCAST CGI (used only as a cross-check). Other fields are ignored. Missing values are never guessed.</p>
+    <p class="help">Paste multiple complete email bodies together (up to 20 cell records combined). Recognised labels: CELL NAME / Cell_Name, BSC / BSC_ID, CELL ID / CELL_ID, LAC / LAC_ID, MCC, MNC, and CELL BROADCAST CGI (used only as a cross-check). Other fields are ignored. Missing values are never guessed.</p>
     <textarea id="emailBody" spellcheck="false" placeholder="Paste multiple email bodies here. Separate body-only emails with a line such as ----- EMAIL 2 ----- …"></textarea>
     <div class="actions">
       <button class="primary" id="extractBtn">Extract cell data</button>
