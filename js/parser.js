@@ -12,9 +12,13 @@
     "CELL ID": "ci",
     "CI": "ci",
     "LAC": "lac",
+    "LAC ID": "lac",
+    "MCC": "mcc",
+    "MNC": "mnc",
     "BSC": "bsc",
     "MBSC": "bsc",
     "BSC NO": "bsc",
+    "BSC ID": "bsc",
     "BSC RNC": "bsc",
     "BSC RNC NO": "bsc",
     "CELL BROADCAST CGI": "cgi",
@@ -25,10 +29,10 @@
   const OTHER_LABELS = new Set([
     "SITE ID", "SITE NAME", "BAND TYPE", "NUMBER OF CELLS IN ONE BBU",
     "BTS TYPE", "RXU TYPE", "SECTOR", "SECTOR CONFIGURATION", "FREQ BAND",
-    "BCCH", "BCCH POWER W", "BSIC"
+    "BCCH", "BCCH POWER W", "BSIC", "FREQUENCY BAND"
   ]);
 
-  const FIELD_TITLES = { cell: "Cell Name", ci: "Cell ID", lac: "LAC", bsc: "BSC No", cgi: "CGI" };
+  const FIELD_TITLES = { cell: "Cell Name", ci: "Cell ID", lac: "LAC", bsc: "BSC No", cgi: "CGI", mcc: "MCC", mnc: "MNC" };
 
   function normalizeLabel(s) {
     return String(s == null ? "" : s)
@@ -106,7 +110,7 @@
   }
 
   function newRecord() {
-    return { cell: "", lac: "", ci: "", bsc: "", cgi: "", line: 0, notes: [], infoNotes: [], reviewed: false };
+    return { cell: "", lac: "", ci: "", bsc: "", cgi: "", mcc: "", mnc: "", line: 0, notes: [], infoNotes: [], reviewed: false };
   }
 
   function addField(rec, key, raw, lineNo) {
@@ -414,6 +418,11 @@
     else if (!/^\d{2}$/.test(bsc)) err("BSC No must be exactly 2 digits");
 
     (r.notes || []).forEach(rev);
+
+    // Commands always use MCC-MNC 413-01 (GCI prefix 41301).
+    const mcc = String(r.mcc || "").trim(), mnc = String(r.mnc || "").trim();
+    if (mcc && mcc !== "413") rev(`Email says MCC ${mcc}, but commands use 413`);
+    if (mnc && !/^0?1$/.test(mnc)) rev(`Email says MNC ${mnc}, but commands use 01`);
 
     if (r.cgi) {
       const g = parseCgi(r.cgi);
